@@ -27,14 +27,16 @@ function stripManaged(lines) {
 }
 
 // Pure function: returns the new hosts content for the requested state.
-function render(content, blocked, domains = DEFAULT_DOMAINS) {
+// extra.sites: domains blocked all the time (regardless of the YouTube state).
+// extra.mappings: [ip, domain] pairs (SafeSearch: www.google.com -> forcesafesearch.google.com).
+function render(content, blocked, domains = DEFAULT_DOMAINS, extra = {}) {
   const lines = stripManaged(content.replace(/^\uFEFF/, '').split(/\r?\n/));
   while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
-  if (blocked) {
-    lines.push('', START);
-    for (const d of domains) lines.push(`0.0.0.0 ${d}`, `:: ${d}`);
-    lines.push(END);
-  }
+  const managed = [];
+  const blockList = [...(blocked ? domains : []), ...(extra.sites || [])];
+  for (const d of [...new Set(blockList)]) managed.push(`0.0.0.0 ${d}`, `:: ${d}`);
+  for (const [ip, d] of extra.mappings || []) managed.push(`${ip} ${d}`);
+  if (managed.length) lines.push('', START, ...managed, END);
   return lines.join('\r\n') + '\r\n';
 }
 
@@ -52,9 +54,9 @@ async function readHosts(file = HOSTS_PATH) {
 }
 
 // Writes only when the content actually changes. Returns true if the file was modified.
-async function apply(blocked, domains = DEFAULT_DOMAINS, file = HOSTS_PATH) {
+async function apply(blocked, domains = DEFAULT_DOMAINS, file = HOSTS_PATH, extra = {}) {
   const current = await readHosts(file);
-  const next = render(current, blocked, domains);
+  const next = render(current, blocked, domains, extra);
   if (next === current) return false;
   let lastErr;
   // The DNS Client service or an antivirus can briefly lock the file.

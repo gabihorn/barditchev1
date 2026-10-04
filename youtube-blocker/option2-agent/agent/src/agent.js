@@ -36,6 +36,7 @@ const DEFAULTS = {
   killBrowsersOnBlock: false,    // close browsers when switching to blocked (cuts open YouTube tabs)
   browsers: ['chrome.exe', 'msedge.exe', 'firefox.exe', 'brave.exe', 'opera.exe'],
   blockDomains: hosts.DEFAULT_DOMAINS,
+  askPort: 8099,                 // local "ask dad" page (telegram mode)
 };
 
 function loadConfig() {
@@ -92,6 +93,8 @@ let target = null;   // state currently being enforced
 let applied = null;  // state last applied successfully
 let lastError = null;
 let notify = () => {}; // set by the telegram controller
+let features = null;   // extra parental features (telegram mode)
+let appliedExtraKey = null;
 
 function fallbackState() {
   if (cfg.offlineFallback === 'block') return true;
@@ -110,10 +113,14 @@ async function killBrowsers() {
 async function doEnforce(blocked) {
   target = blocked;
   let changed = false;
-  if (useHosts) changed = (await hosts.apply(blocked, cfg.blockDomains)) || changed;
+  const extra = features ? features.hostsExtra() : {};
+  const extraKey = JSON.stringify(extra);
+  const extraChanged = extraKey !== appliedExtraKey;
+  if (useHosts) changed = (await hosts.apply(blocked, cfg.blockDomains, undefined, extra)) || changed;
   if (useFirewall) await firewall.applyYoutubeIps(blocked, cfg.blockDomains);
+  appliedExtraKey = extraKey;
 
-  if (changed && applied === blocked) {
+  if (changed && applied === blocked && !extraChanged) {
     log.warn('hosts file was modified externally - block restored');
     notify('⚠️ מישהו שינה את קובץ ה-hosts במחשב. החסימה הוחזרה.');
   }
@@ -195,17 +202,55 @@ async function pollLoop() {
 async function startStandalone() {
   const { Store } = require('./store');
   const { TelegramBot, statusText } = require('./telegram');
+  const { Features } = require('./features');
+  const { startAskServer, installShortcut } = require('./ask');
+  const win = require('./windows');
   const dataDir = path.join(ROOT, 'data');
   const store = new Store(path.join(dataDir, 'state.json'));
+  let bot = null;
+
+  features = new Features({
+    file: path.join(dataDir, 'features.json'),
+    store,
+    log,
+    actions: {
+      applyHosts: () => enforce(target ?? store.effective.blocked),
+      setSafeSearchPolicies: (on) => policies.setSafeSearchPolicies(on),
+      popup: (text) => win.popup(text),
+      lock: () => win.lock(),
+      shutdown: async () => {
+        await win.popup('המחשב נכבה בעוד דקה.').catch(() => {});
+        await win.shutdown(60, 'YouTube Guard');
+      },
+      cancelShutdown: () => win.cancelShutdown(),
+      isActive: () => win.isActive(),
+      notify: (text, keyboard) => bot && bot.broadcast(text, null, keyboard),
+    },
+  });
 
   store.on('change', (snap) => enforce(snap.blocked));
   await enforce(store.effective.blocked);
-  setInterval(() => store.refresh(), 10_000);
+  setInterval(() => {
+    store.refresh();
+    features.checkYoutubeWarning();
+  }, 10_000);
+  setInterval(() => features.tick().catch((e) => log.warn(`tick: ${e.message}`)), 60_000);
 
-  const bot = new TelegramBot(cfg.telegram, {
+  if (cfg.enforceBrowserPolicies) {
+    await policies.setSafeSearchPolicies(features.data.safeSearch).catch((e) => log.warn(`safesearch policies: ${e.message}`));
+  }
+  const resolveSafe = () => features.resolveSafeSearch().catch((e) => log.warn(`safesearch: ${e.message}`));
+  resolveSafe();
+  setInterval(resolveSafe, 6 * 60 * 60_000);
+
+  startAskServer({ port: cfg.askPort, features, store, log });
+  installShortcut(cfg.askPort, log);
+
+  bot = new TelegramBot(cfg.telegram, {
     store,
     dataDir,
     log,
+    features,
     getAgentStatus: () => ({ applied, error: lastError }),
   });
   notify = (text) => bot.broadcast(text);
