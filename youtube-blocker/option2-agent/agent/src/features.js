@@ -13,6 +13,7 @@ const dns = require('dns').promises;
 const { localParts } = require('./schedule');
 
 const MIN = 60_000;
+const DENY_COOLDOWN = 5 * MIN; // after "לא עכשיו" the child may ask again only after this
 const DAY_LETTERS = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 
 const SAFE_SEARCH = [
@@ -169,23 +170,28 @@ class Features {
     }
   }
 
-  requestStatus() {
+  // What the child's page shows: "pending", "denied" (only during the cooldown), or null = may ask.
+  requestStatus(now = new Date()) {
     const s = this.store.effective;
-    return { blocked: s.blocked, until: s.until, request: this.data.request ? this.data.request.status : null };
+    const r = this.data.request;
+    let request = null;
+    if (r && r.status === 'pending') request = 'pending';
+    else if (r && r.status === 'denied' && now - new Date(r.at) < DENY_COOLDOWN) request = 'denied';
+    return { blocked: s.blocked, until: s.until, request };
   }
 
   ask(now = new Date()) {
     this.expireRequest(now);
-    if (!this.store.effective.blocked) return this.requestStatus();
+    if (!this.store.effective.blocked) return this.requestStatus(now);
     const r = this.data.request;
-    if (r && r.status === 'pending') return this.requestStatus();
-    if (r && r.status === 'denied' && now - new Date(r.at) < 10 * MIN) return this.requestStatus();
+    if (r && r.status === 'pending') return this.requestStatus(now);
+    if (r && r.status === 'denied' && now - new Date(r.at) < DENY_COOLDOWN) return this.requestStatus(now);
     this.data.request = { at: now.toISOString(), status: 'pending' };
     this.day(now).requests += 1;
     this.save();
     this.log.info('ask: YouTube requested from the PC');
     this.actions.notify('🙋 בקשה מהמחשב: אפשר לפתוח יוטיוב?', ASK_KEYBOARD);
-    return this.requestStatus();
+    return this.requestStatus(now);
   }
 
   deny(now = new Date()) {

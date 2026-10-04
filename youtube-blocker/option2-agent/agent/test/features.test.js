@@ -98,7 +98,9 @@ test('ask flow: request, approve via "פתח", deny with cooldown', () => {
   assert.match(handleCommand('דחה', store, {}, features), /נדחתה/);
   assert.strictEqual(features.ask().request, 'denied'); // cooldown
   assert.strictEqual(calls.notify.length, 2);
-  assert.strictEqual(features.ask(new Date(Date.now() + 11 * 60_000)).request, 'pending');
+  // after the cooldown the page offers to ask again (it used to stay on "denied" forever)
+  assert.strictEqual(features.requestStatus(new Date(Date.now() + 6 * 60_000)).request, null);
+  assert.strictEqual(features.ask(new Date(Date.now() + 6 * 60_000)).request, 'pending');
   // the last request is 11 minutes ahead and may fall on the next day near midnight
   const days = Object.values(features.data.days);
   assert.strictEqual(days.reduce((n, d) => n + d.requests, 0), 3);
