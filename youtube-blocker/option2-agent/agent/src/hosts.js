@@ -64,6 +64,8 @@ async function apply(blocked, domains = DEFAULT_DOMAINS, file = HOSTS_PATH) {
       return true;
     } catch (err) {
       lastErr = err;
+      // A read-only attribute on hosts makes even SYSTEM fail with EPERM - clear it and retry.
+      if (err.code === 'EPERM' || err.code === 'EACCES') await fs.chmod(file, 0o666).catch(() => {});
       await new Promise((r) => setTimeout(r, 500));
     }
   }
