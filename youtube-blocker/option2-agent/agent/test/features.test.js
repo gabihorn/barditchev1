@@ -165,7 +165,7 @@ test('ask page: host check, CSRF header, status', async (t) => {
     r.on('error', reject);
     r.end();
   });
-  assert.match((await req('GET', '/')).body, /אבא, אפשר יוטיוב/);
+  assert.match((await req('GET', '/')).body, /אבא ואמא, אפשר יוטיוב/);
   assert.strictEqual((await req('GET', '/', { Host: 'evil.com' })).status, 403);
   assert.strictEqual((await req('POST', '/api/ask')).status, 404); // no custom header
   assert.strictEqual(features.data.request, null);

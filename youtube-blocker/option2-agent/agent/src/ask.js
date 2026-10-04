@@ -1,6 +1,6 @@
 'use strict';
 
-// Local page for the child: "אבא, אפשר יוטיוב?". Listens on 127.0.0.1 only; the request goes
+// Local page for the child: "אבא ואמא, אפשר יוטיוב?". Listens on 127.0.0.1 only; the request goes
 // to the parents in Telegram with approve/deny buttons. It is opened automatically by a small
 // watcher in the user's session when the active browser tab is a blocked YouTube page, and by
 // a desktop shortcut.
@@ -13,7 +13,7 @@ const { run } = require('./exec');
 const PAGE = `<!doctype html>
 <html lang="he" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>אבא, אפשר יוטיוב?</title>
+<title>אבא ואמא, אפשר יוטיוב?</title>
 <style>
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
        font-family:"Segoe UI",Arial,sans-serif;background:#fff7e6;color:#2b2b2b;text-align:center}
@@ -31,7 +31,7 @@ const PAGE = `<!doctype html>
   <div class="emoji" id="emoji">⏳</div>
   <h1 id="title">רגע...</h1>
   <p id="text"></p>
-  <button class="btn hidden" id="ask">🙋 לבקש מאבא</button>
+  <button class="btn hidden" id="ask">🙋 לבקש מאבא ואמא</button>
   <a class="btn hidden" id="yt" href="https://www.youtube.com">▶️ ליוטיוב</a>
   <a class="btn kids hidden" id="kids" href="https://www.youtubekids.com">🧸 ליוטיוב קידס</a>
 </div>
@@ -44,9 +44,9 @@ const PAGE = `<!doctype html>
   }
   function render(s) {
     if (!s.blocked) return show('🎉', 'יוטיוב פתוח!', s.untilText ? 'עד ' + s.untilText : '', ['yt']);
-    if (s.request === 'pending') return show('⏳', 'שלחתי לאבא', 'מחכים לתשובה...', ['kids']);
-    if (s.request === 'denied') return show('🙅', 'אבא אמר: לא עכשיו', 'אפשר לראות ביוטיוב קידס', ['kids']);
-    return show('🙋', 'יוטיוב סגור', 'רוצה לבקש מאבא?', ['ask', 'kids']);
+    if (s.request === 'pending') return show('⏳', 'שלחתי לאבא ולאמא', 'מחכים לתשובה...', ['kids']);
+    if (s.request === 'denied') return show('🙅', 'אבא ואמא אמרו: לא עכשיו', 'אפשר לראות ביוטיוב קידס', ['kids']);
+    return show('🙋', 'יוטיוב סגור', 'רוצה לבקש מאבא ואמא?', ['ask', 'kids']);
   }
   async function ask() {
     asked = true;
@@ -104,7 +104,7 @@ function startAskServer({ port, features, store, log }) {
 }
 
 const PUBLIC_DIR = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'YouTubeGuard');
-const SHORTCUT = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop', 'אבא, אפשר יוטיוב.url');
+const SHORTCUT = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop', 'אבא ואמא, אפשר יוטיוב.url');
 
 // Desktop shortcut for every user. The icon is copied to a public folder because the
 // install folder is readable by administrators only.
@@ -117,6 +117,8 @@ function installShortcut(port, log) {
     let current = '';
     try { current = fs.readFileSync(SHORTCUT, 'utf8'); } catch { /* missing */ }
     if (current !== content) fs.writeFileSync(SHORTCUT, content);
+    // the shortcut was renamed - remove the old one
+    fs.rmSync(path.join(path.dirname(SHORTCUT), 'אבא, אפשר יוטיוב.url'), { force: true });
   } catch (err) {
     log.warn(`desktop shortcut: ${err.message}`);
   }
