@@ -99,9 +99,10 @@ test('ask flow: request, approve via "פתח", deny with cooldown', () => {
   assert.strictEqual(features.ask().request, 'denied'); // cooldown
   assert.strictEqual(calls.notify.length, 2);
   assert.strictEqual(features.ask(new Date(Date.now() + 11 * 60_000)).request, 'pending');
-  const today = features.day(new Date());
-  assert.strictEqual(today.requests, 3);
-  assert.strictEqual(today.approved, 1);
+  // the last request is 11 minutes ahead and may fall on the next day near midnight
+  const days = Object.values(features.data.days);
+  assert.strictEqual(days.reduce((n, d) => n + d.requests, 0), 3);
+  assert.strictEqual(days.reduce((n, d) => n + d.approved, 0), 1);
 });
 
 test('5-minute warning before a temporary opening ends', () => {

@@ -203,7 +203,7 @@ async function startStandalone() {
   const { Store } = require('./store');
   const { TelegramBot, statusText } = require('./telegram');
   const { Features } = require('./features');
-  const { startAskServer, installShortcut } = require('./ask');
+  const { startAskServer, installShortcut, installWatcher } = require('./ask');
   const win = require('./windows');
   const dataDir = path.join(ROOT, 'data');
   const store = new Store(path.join(dataDir, 'state.json'));
@@ -245,6 +245,7 @@ async function startStandalone() {
 
   startAskServer({ port: cfg.askPort, features, store, log });
   installShortcut(cfg.askPort, log);
+  installWatcher(cfg.askPort, dataDir, log);
 
   bot = new TelegramBot(cfg.telegram, {
     store,

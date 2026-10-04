@@ -18,7 +18,7 @@ async function cleanup() {
   await firewall.applyYoutubeIps(false);
   await firewall.applyDohGuard(false);
   await policies.removeBrowserPolicies();
-  removeShortcut();
+  await removeShortcut();
   await run('ipconfig', ['/flushdns']).catch(() => {});
   console.log('hosts entries, firewall rules, browser policies and the desktop shortcut removed.');
 }

@@ -1,11 +1,14 @@
 'use strict';
 
-// Local page for the child: "אבא, אפשר יוטיוב?". Listens on 127.0.0.1 only; the desktop
-// shortcut opens it, the request goes to the parents in Telegram with approve/deny buttons.
+// Local page for the child: "אבא, אפשר יוטיוב?". Listens on 127.0.0.1 only; the request goes
+// to the parents in Telegram with approve/deny buttons. It is opened automatically by a small
+// watcher in the user's session when the active browser tab is a blocked YouTube page, and by
+// a desktop shortcut.
 
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { run } = require('./exec');
 
 const PAGE = `<!doctype html>
 <html lang="he" dir="rtl"><head><meta charset="utf-8">
@@ -14,12 +17,13 @@ const PAGE = `<!doctype html>
 <style>
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
        font-family:"Segoe UI",Arial,sans-serif;background:#fff7e6;color:#2b2b2b;text-align:center}
-  .card{padding:40px 32px;max-width:560px}
-  .emoji{font-size:120px;line-height:1.1}
-  h1{font-size:40px;margin:16px 0 8px}
-  p{font-size:24px;margin:8px 0 24px;color:#555}
-  .btn{display:inline-block;font-size:30px;padding:18px 40px;border-radius:20px;border:0;cursor:pointer;
-       text-decoration:none;color:#fff;background:#e53935;margin:6px}
+  .card{padding:40px 32px;max-width:900px}
+  .emoji{font-size:140px;line-height:1.1}
+  h1{font-size:48px;margin:16px 0 8px}
+  p{font-size:28px;margin:8px 0 28px;color:#555}
+  .btn{display:inline-block;font-size:44px;padding:32px 56px;border-radius:32px;border:0;cursor:pointer;
+       text-decoration:none;color:#fff;background:#e53935;margin:12px;box-shadow:0 8px 0 rgba(0,0,0,.2)}
+  .btn:active{transform:translateY(6px);box-shadow:0 2px 0 rgba(0,0,0,.2)}
   .btn.kids{background:#43a047}
   .hidden{display:none}
 </style></head>
@@ -118,9 +122,70 @@ function installShortcut(port, log) {
   }
 }
 
-function removeShortcut() {
+const TASK = 'YouTubeGuard-Watcher';
+const WATCHER = path.join(PUBLIC_DIR, 'watch.ps1');
+
+// Runs in the user's session (the service cannot see browser windows). When the active tab of a
+// browser is a blocked YouTube page, it opens the ask page. Exits once the script is removed.
+function watcherScript(port) {
+  return [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    `$url = 'http://127.0.0.1:${port}'`,
+    '$lastAt = [datetime]::MinValue',
+    'while (Test-Path $PSCommandPath) {',
+    '  Start-Sleep -Milliseconds 1500',
+    '  if (((Get-Date) - $lastAt).TotalSeconds -lt 30) { continue }',
+    '  $hit = Get-Process chrome, msedge, brave, opera, firefox | Where-Object {',
+    "    $t = $_.MainWindowTitle -replace '[\\u200E\\u200F\\u202A-\\u202E]', ''",
+    "    $t -match '^(www\\.|m\\.)?(youtube\\.com|youtu\\.be)\\b' -or $t -match '(^|\\s-\\s)YouTube(\\s-\\s|$)'",
+    '  } | Select-Object -First 1',
+    '  if (-not $hit) { continue }',
+    '  try { $s = Invoke-RestMethod "$url/api/status" -TimeoutSec 3 } catch { continue }',
+    '  if (-not $s.blocked) { continue }',
+    '  $lastAt = Get-Date',
+    '  Start-Process "$url/?from=youtube"',
+    '}',
+    '',
+  ].join('\r\n');
+}
+
+function taskXml() {
+  const args = `--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${WATCHER}"`;
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>YouTube Guard: opens the ask page when a blocked YouTube tab is active</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Principals><Principal id="Users"><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Hidden>true</Hidden>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+  </Settings>
+  <Actions Context="Users"><Exec><Command>conhost.exe</Command><Arguments>${args.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}</Arguments></Exec></Actions>
+</Task>
+`;
+}
+
+async function installWatcher(port, dataDir, log) {
+  try {
+    fs.mkdirSync(PUBLIC_DIR, { recursive: true });
+    fs.writeFileSync(WATCHER, watcherScript(port));
+    const xmlFile = path.join(dataDir, 'watcher-task.xml');
+    fs.writeFileSync(xmlFile, '﻿' + taskXml(), 'utf16le');
+    await run('schtasks', ['/create', '/tn', TASK, '/xml', xmlFile, '/f']);
+    await run('schtasks', ['/run', '/tn', TASK]).catch(() => {});
+  } catch (err) {
+    log.warn(`watcher: ${err.message}`);
+  }
+}
+
+async function removeShortcut() {
+  await run('schtasks', ['/delete', '/tn', TASK, '/f']).catch(() => {});
   fs.rmSync(SHORTCUT, { force: true });
   fs.rmSync(PUBLIC_DIR, { recursive: true, force: true });
 }
 
-module.exports = { startAskServer, installShortcut, removeShortcut };
+module.exports = { startAskServer, installShortcut, installWatcher, removeShortcut, watcherScript };
