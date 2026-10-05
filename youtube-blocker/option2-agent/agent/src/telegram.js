@@ -14,8 +14,8 @@ const KEYBOARD = {
   inline_keyboard: [
     [{ text: '🔴 חסום', callback_data: 'חסום' }, { text: '🟢 פתח 30 דק׳', callback_data: 'פתח 30' }],
     [{ text: '🟢 פתח שעה', callback_data: 'פתח 60' }, { text: '🔄 אוטומטי', callback_data: 'אוטומטי' }],
-    [{ text: 'ℹ️ מצב', callback_data: 'מצב' }, { text: '📊 דוח', callback_data: 'דוח' }],
-    [{ text: '🔒 נעל מחשב', callback_data: 'נעל מחשב' }, { text: '🖥️ זמן מסך', callback_data: 'זמן מסך' }],
+    [{ text: 'ℹ️ מצב', callback_data: 'מצב' }, { text: '📊 דוח', callback_data: 'דוח' }, { text: '🖥️ זמן מסך', callback_data: 'זמן מסך' }],
+    [{ text: '🔒 נעל מחשב', callback_data: 'נעל מחשב' }, { text: '🔓 פתח מחשב', callback_data: 'פתח מחשב' }],
   ],
 };
 
@@ -33,7 +33,7 @@ const HELP = [
   'חיפוש בטוח פעיל / כבוי',
   'זמן מסך 90 – הגבלת המחשב ל-90 דק׳ ביום (זמן מסך כבוי = ללא הגבלה)',
   'הוסף זמן 30 – עוד 30 דק׳ מחשב להיום',
-  'נעל מחשב / כבה מחשב / בטל כיבוי',
+  'נעל מחשב / פתח מחשב / כבה מחשב / בטל כיבוי',
   'דוח – שימוש ב-7 הימים האחרונים',
 ].join('\n');
 

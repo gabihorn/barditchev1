@@ -53,7 +53,7 @@ function hm(minutes) {
 }
 
 class Features {
-  // actions: { applyHosts(), setSafeSearchPolicies(on), popup(text), lock(), shutdown(), cancelShutdown(),
+  // actions: { applyHosts(), setSafeSearchPolicies(on), popup(text), lock(), unlock(), shutdown(), cancelShutdown(),
   //            isActive(), notify(text, keyboard) } - all may be async
   constructor({ file, store, log, actions }) {
     this.file = file;
@@ -305,6 +305,25 @@ class Features {
     if (/^(?:נעל מחשב|נעל|lock)$/i.test(text)) {
       this.fire(this.actions.lock(), 'נעילת המחשב');
       return '🔒 המחשב ננעל.';
+    }
+    if (/^(?:פתח מחשב|שחרר מחשב|unlock)$/i.test(text)) {
+      Promise.resolve(this.actions.unlock()).then((result) => {
+        if (result === 'unlocked') {
+          const limit = this.screenLimit(now);
+          const over = limit !== null && this.day(now).screen >= limit;
+          this.actions.notify(over
+            ? '🔓 המחשב נפתח, אבל זמן המסך להיום נגמר והוא יינעל שוב בעוד דקה.\nלעוד זמן: הוסף זמן 30'
+            : '🔓 המחשב נפתח.');
+        } else if (result === 'password') {
+          this.actions.notify('🔒 המחשב ננעל ידנית (לא דרך הבוט), אז צריך להקליד את הסיסמה במחשב.');
+        } else {
+          this.actions.notify('המחשב לא נעול.');
+        }
+      }).catch((err) => {
+        this.log.warn(`unlock: ${err.message}`);
+        this.actions.notify(`⚠️ פתיחת המחשב נכשלה: ${err.message}`);
+      });
+      return '⏳ פותח את המחשב...';
     }
     if (/^(?:כבה מחשב|כבה|shutdown)$/i.test(text)) {
       this.fire(this.actions.shutdown(), 'כיבוי המחשב');

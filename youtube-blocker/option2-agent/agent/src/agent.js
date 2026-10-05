@@ -218,6 +218,7 @@ async function startStandalone() {
       setSafeSearchPolicies: (on) => policies.setSafeSearchPolicies(on),
       popup: (text) => win.popup(text),
       lock: () => win.lock(),
+      unlock: () => win.unlock(),
       shutdown: async () => {
         await win.popup('המחשב נכבה בעוד דקה.').catch(() => {});
         await win.shutdown(60, 'YouTube Guard');

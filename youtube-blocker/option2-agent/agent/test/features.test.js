@@ -18,7 +18,7 @@ function setup({ active = true } = {}) {
   const dir = tmp();
   const store = new Store(path.join(dir, 'state.json'));
   store.setMode('block');
-  const calls = { hosts: 0, popup: [], lock: 0, shutdown: 0, cancel: 0, notify: [], policies: [] };
+  const calls = { hosts: 0, popup: [], lock: 0, unlock: 0, unlockResult: 'unlocked', shutdown: 0, cancel: 0, notify: [], policies: [] };
   const features = new Features({
     file: path.join(dir, 'features.json'),
     store,
@@ -28,6 +28,7 @@ function setup({ active = true } = {}) {
       setSafeSearchPolicies: async (on) => { calls.policies.push(on); },
       popup: async (t) => { calls.popup.push(t); },
       lock: async () => { calls.lock += 1; },
+      unlock: async () => { calls.unlock += 1; return calls.unlockResult; },
       shutdown: async () => { calls.shutdown += 1; },
       cancelShutdown: async () => { calls.cancel += 1; },
       isActive: async () => active,
@@ -79,6 +80,37 @@ test('lock and shutdown commands', async () => {
   assert.match(handleCommand('בטל כיבוי', store, {}, features), /בוטל/);
   await new Promise((r) => setImmediate(r));
   assert.deepStrictEqual([calls.lock, calls.shutdown, calls.cancel], [1, 1, 1]);
+});
+
+test('unlock command reports the result', async () => {
+  const { store, features, calls } = setup();
+  assert.match(handleCommand('פתח מחשב', store, {}, features), /פותח/);
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(calls.unlock, 1);
+  assert.match(calls.notify.at(-1).text, /המחשב נפתח\.$/);
+  calls.unlockResult = 'password';
+  handleCommand('פתח מחשב', store, {}, features);
+  await new Promise((r) => setImmediate(r));
+  assert.match(calls.notify.at(-1).text, /סיסמה/);
+  // still over the screen-time limit: warn that it will lock again
+  calls.unlockResult = 'unlocked';
+  handleCommand('זמן מסך 1', store, {}, features);
+  await features.tick();
+  handleCommand('פתח מחשב', store, {}, features);
+  await new Promise((r) => setImmediate(r));
+  assert.match(calls.notify.at(-1).text, /הוסף זמן/);
+});
+
+test('finds the session disconnected by the lock', () => {
+  const { disconnectedSessionId } = require('../src/windows');
+  const out = [
+    ' SESSIONNAME       USERNAME                 ID  STATE   TYPE        DEVICE',
+    ' services                                    0  Disc',
+    '                   gabi                      1  Disc',
+    '>console                                     5  Conn',
+  ];
+  assert.strictEqual(disconnectedSessionId(out), '1');
+  assert.strictEqual(disconnectedSessionId(out.slice(0, 2)), null);
 });
 
 test('ask flow: request, approve via "פתח", deny with cooldown', () => {
