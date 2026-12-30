@@ -65,7 +65,7 @@ const PAGE = `<!doctype html>
   })();
 </script></body></html>`;
 
-function startAskServer({ port, features, store, log }) {
+function startAskServer({ port, features, store, log, activity = null }) {
   const status = () => {
     const s = features.requestStatus();
     const untilText = s.until
@@ -94,6 +94,9 @@ function startAskServer({ port, features, store, log }) {
       // The custom header forces a CORS preflight, so other websites cannot send requests.
       features.ask();
       json(status());
+    } else if (req.method === 'POST' && url.pathname === '/api/activity' && req.headers['x-ytg'] === '1') {
+      const ok = activity && url.searchParams.has('idle') && activity.report(url.searchParams.get('idle'));
+      res.writeHead(ok ? 204 : 400).end();
     } else {
       res.writeHead(404).end();
     }
@@ -128,14 +131,32 @@ const TASK = 'YouTubeGuard-Watcher';
 const WATCHER = path.join(PUBLIC_DIR, 'watch.ps1');
 
 // Runs in the user's session (the service cannot see browser windows). When the active tab of a
-// browser is a blocked YouTube page, it opens the ask page. Exits once the script is removed.
+// browser is a blocked YouTube page, it opens the ask page. It also reports how long the mouse and
+// keyboard have been idle. Exits once the script is removed or replaced by a new version.
 function watcherScript(port) {
   return [
     "$ErrorActionPreference = 'SilentlyContinue'",
     `$url = 'http://127.0.0.1:${port}'`,
     '$lastAt = [datetime]::MinValue',
-    'while (Test-Path $PSCommandPath) {',
+    '$idleAt = [datetime]::MinValue',
+    '$version = (Get-Item $PSCommandPath).LastWriteTimeUtc',
+    "Add-Type -Namespace Ytg -Name Input -MemberDefinition '",
+    '  [StructLayout(LayoutKind.Sequential)] struct Info { public uint size; public uint time; }',
+    '  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref Info i);',
+    '  public static uint IdleSeconds() {',
+    '    Info i = new Info(); i.size = 8;',
+    '    if (!GetLastInputInfo(ref i)) throw new System.ComponentModel.Win32Exception();',
+    '    return unchecked((uint)System.Environment.TickCount - i.time) / 1000;',
+    "  }'",
+    'while ((Get-Item $PSCommandPath).LastWriteTimeUtc -eq $version) {',
     '  Start-Sleep -Milliseconds 1500',
+    '  if (((Get-Date) - $idleAt).TotalSeconds -ge 20) {',
+    '    $idleAt = Get-Date',
+    '    try {',
+    '      $idle = [Ytg.Input]::IdleSeconds()',
+    '      $null = Invoke-RestMethod "$url/api/activity?idle=$idle" -Method Post -Headers @{ "X-YTG" = "1" } -TimeoutSec 3',
+    '    } catch { }',
+    '  }',
     '  if (((Get-Date) - $lastAt).TotalSeconds -lt 30) { continue }',
     '  $hit = Get-Process chrome, msedge, brave, opera, firefox | Where-Object {',
     "    $t = $_.MainWindowTitle -replace '[\\u200E\\u200F\\u202A-\\u202E]', ''",
@@ -171,14 +192,34 @@ function taskXml() {
 `;
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Right after boot the Task Scheduler may not answer yet ("The network address is invalid").
+async function retry(fn, { tries = 10, delayMs = 30_000 } = {}) {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i >= tries) throw err;
+      await sleep(delayMs);
+    }
+  }
+}
+
 async function installWatcher(port, dataDir, log) {
   try {
     fs.mkdirSync(PUBLIC_DIR, { recursive: true });
-    fs.writeFileSync(WATCHER, watcherScript(port));
+    const script = watcherScript(port);
+    let current = '';
+    try { current = fs.readFileSync(WATCHER, 'utf8'); } catch { /* missing */ }
+    if (current !== script) {
+      fs.writeFileSync(WATCHER, script);
+      await sleep(5000); // a running watcher notices the new file and exits
+    }
     const xmlFile = path.join(dataDir, 'watcher-task.xml');
-    fs.writeFileSync(xmlFile, '﻿' + taskXml(), 'utf16le');
-    await run('schtasks', ['/create', '/tn', TASK, '/xml', xmlFile, '/f']);
-    await run('schtasks', ['/run', '/tn', TASK]).catch(() => {});
+    fs.writeFileSync(xmlFile, '\uFEFF' + taskXml(), 'utf16le');
+    await retry(() => run('schtasks', ['/create', '/tn', TASK, '/xml', xmlFile, '/f']));
+    await run('schtasks', ['/run', '/tn', TASK]).catch(() => {}); // fails when nobody is logged on
   } catch (err) {
     log.warn(`watcher: ${err.message}`);
   }
@@ -190,4 +231,4 @@ async function removeShortcut() {
   fs.rmSync(PUBLIC_DIR, { recursive: true, force: true });
 }
 
-module.exports = { startAskServer, installShortcut, installWatcher, removeShortcut, watcherScript };
+module.exports = { startAskServer, installShortcut, installWatcher, removeShortcut, watcherScript, retry };

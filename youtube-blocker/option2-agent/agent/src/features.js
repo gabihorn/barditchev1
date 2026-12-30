@@ -37,6 +37,7 @@ const DEFAULT_DATA = {
   screen: { limit: null, bonus: { date: null, minutes: 0 } },
   days: {},                             // 'YYYY-MM-DD' -> { screen, youtube, requests, approved }
   lastReport: null,
+  realUsage: false,                     // screen minutes are counted from real use only
   request: null,                        // { at, status: pending | approved | denied | expired }
 };
 
@@ -65,6 +66,12 @@ class Features {
     try {
       this.data = { ...this.data, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
     } catch { /* first run */ }
+    // Older versions counted every unlocked minute as screen time (up to 24 hours a day).
+    if (!this.data.realUsage) {
+      for (const d of Object.values(this.data.days)) d.screen = null;
+      this.data.realUsage = true;
+      this.save();
+    }
     store.on('change', (snap) => this.onStoreChange(snap));
   }
 
@@ -261,7 +268,7 @@ class Features {
       for (const k of Object.keys(total)) total[k] += d[k] || 0;
       const label = `${DAY_LETTERS[localParts(date, this.tz).day]} ${key.slice(8)}/${key.slice(5, 7)}`;
       const req = d.requests ? ` · בקשות ${d.requests} (אושרו ${d.approved})` : '';
-      lines.push(`${label}: מחשב ${hm(d.screen)} · יוטיוב ${hm(d.youtube)}${req}`);
+      lines.push(`${label}: מחשב ${d.screen === null ? '—' : hm(d.screen)} · יוטיוב ${hm(d.youtube)}${req}`);
     }
     lines.push('', `סה״כ: מחשב ${hm(total.screen)} · יוטיוב ${hm(total.youtube)} · בקשות ${total.requests} (אושרו ${total.approved})`);
     return lines.join('\n');

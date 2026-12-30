@@ -204,10 +204,17 @@ async function startStandalone() {
   const { TelegramBot, statusText } = require('./telegram');
   const { Features } = require('./features');
   const { startAskServer, installShortcut, installWatcher } = require('./ask');
+  const { Activity } = require('./activity');
   const win = require('./windows');
   const dataDir = path.join(ROOT, 'data');
   const store = new Store(path.join(dataDir, 'state.json'));
   let bot = null;
+  const activity = new Activity({
+    isUnlocked: () => win.isUnlocked(),
+    isVideoPlaying: () => win.isVideoPlaying(cfg.browsers),
+    restartWatcher: () => installWatcher(cfg.askPort, dataDir, log),
+    log,
+  });
 
   features = new Features({
     file: path.join(dataDir, 'features.json'),
@@ -224,7 +231,7 @@ async function startStandalone() {
         await win.shutdown(60, 'YouTube Guard');
       },
       cancelShutdown: () => win.cancelShutdown(),
-      isActive: () => win.isActive(),
+      isActive: () => activity.isActive(),
       notify: (text, keyboard) => bot && bot.broadcast(text, null, keyboard),
     },
   });
@@ -244,7 +251,7 @@ async function startStandalone() {
   resolveSafe();
   setInterval(resolveSafe, 6 * 60 * 60_000);
 
-  startAskServer({ port: cfg.askPort, features, store, log });
+  startAskServer({ port: cfg.askPort, features, store, log, activity });
   installShortcut(cfg.askPort, log);
   installWatcher(cfg.askPort, dataDir, log);
 

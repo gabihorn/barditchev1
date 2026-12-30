@@ -9,6 +9,10 @@ const path = require('path');
 
 const DAY_LETTERS = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 const MAX_PAIR_ATTEMPTS = 5;
+const OFFLINE_GAP = 3 * 60_000;    // longer than this without an answer from Telegram = we were offline
+const OUTBOX_MAX_AGE = 30 * 60_000;
+const RETRY_MIN = 5_000;
+const RETRY_MAX = 60_000;
 
 const KEYBOARD = {
   inline_keyboard: [
@@ -143,6 +147,10 @@ class TelegramBot {
     this.pairAttempts = new Map();
     this.activeChat = null; // chat whose command is being processed (it gets a direct reply instead)
     this.startedAt = Math.floor(Date.now() / 1000);
+    this.lastOkAt = 0;    // last successful poll; 0 = not yet, so what queued up while off is stale
+    this.downSince = null;
+    this.retryMs = RETRY_MIN;
+    this.outbox = [];     // messages that could not be sent because the network was down
     try {
       this.state = { ...this.state, ...JSON.parse(fs.readFileSync(this.file, 'utf8')) };
     } catch { /* first run */ }
@@ -174,7 +182,17 @@ class TelegramBot {
   // keyboard: an inline keyboard, or false for none
   send(chatId, text, keyboard = KEYBOARD) {
     return this.api('sendMessage', { chat_id: chatId, text, ...(keyboard ? { reply_markup: keyboard } : {}) })
-      .catch((err) => this.log.warn(err.message));
+      .catch((err) => {
+        // "fetch failed" = no connection, so it was certainly not delivered
+        if (err instanceof TypeError) this.outbox = [...this.outbox.slice(-9), { at: Date.now(), chatId, text, keyboard }];
+        else this.log.warn(err.message);
+      });
+  }
+
+  async flushOutbox() {
+    const queued = this.outbox.filter((m) => Date.now() - m.at < OUTBOX_MAX_AGE);
+    this.outbox = [];
+    for (const m of queued) await this.send(m.chatId, m.text, m.keyboard);
   }
 
   async broadcast(text, exceptChat = null, keyboard = KEYBOARD) {
@@ -226,23 +244,59 @@ class TelegramBot {
     }
   }
 
+  // After an outage: a command sent long ago must not run now ("נעל מחשב" hours later).
+  // A button press carries no time of its own, so every press that waited in the queue is dropped.
+  isStale(u, now) {
+    const chat = u.message ? u.message.chat.id : u.callback_query && u.callback_query.message && u.callback_query.message.chat.id;
+    if (!this.isAuthorized(chat)) return false;
+    return u.callback_query ? true : u.message.date * 1000 < now - OFFLINE_GAP;
+  }
+
+  // One round of polling. Throws when Telegram cannot be reached.
+  async poll() {
+    const updates = await this.api('getUpdates', {
+      offset: this.state.offset,
+      timeout: this.downSince || !this.lastOkAt ? 0 : 50, // answer at once when checking if we are back
+      allowed_updates: ['message', 'callback_query'],
+    }, 65_000);
+    const now = Date.now();
+    const wasOffline = now - this.lastOkAt > OFFLINE_GAP;
+    this.lastOkAt = now;
+    if (this.downSince) this.log.info(`telegram: connected again after ${Math.round((now - this.downSince) / 1000)}s`);
+    this.downSince = null;
+    this.retryMs = RETRY_MIN;
+    await this.flushOutbox();
+
+    const dropped = new Map(); // chat -> last dropped command
+    for (const u of updates) {
+      this.state.offset = u.update_id + 1;
+      this.save();
+      if (wasOffline && this.isStale(u, now)) {
+        const src = u.message || u.callback_query.message;
+        dropped.set(src.chat.id, u.message ? u.message.text : u.callback_query.data);
+        continue;
+      }
+      await this.handleUpdate(u).catch((err) => this.log.error(`telegram update: ${err.message}`));
+    }
+    for (const [chat, text] of dropped) {
+      this.log.info(`telegram: chat ${chat}: ignored old command "${String(text).slice(0, 40)}"`);
+      await this.send(chat, `⏱️ המחשב לא היה מחובר כששלחת "${String(text).slice(0, 40)}", ולכן זה לא בוצע.\nאם זה עדיין רלוונטי, שלח שוב.`);
+    }
+  }
+
   async run() {
     this.log.info(`telegram bot started (${this.state.chats.length} paired chat(s))`);
     for (;;) {
       try {
-        const updates = await this.api('getUpdates', {
-          offset: this.state.offset,
-          timeout: 50,
-          allowed_updates: ['message', 'callback_query'],
-        }, 65_000);
-        for (const u of updates) {
-          this.state.offset = u.update_id + 1;
-          this.save();
-          await this.handleUpdate(u).catch((err) => this.log.error(`telegram update: ${err.message}`));
-        }
+        await this.poll();
       } catch (err) {
-        this.log.warn(`telegram: ${err.message}`);
-        await new Promise((r) => setTimeout(r, 5000));
+        if (!this.downSince) {
+          this.downSince = Date.now();
+          const cause = err.cause && (err.cause.code || err.cause.message);
+          this.log.warn(`telegram: ${err.message}${cause ? ` (${cause})` : ''}`);
+        }
+        await new Promise((r) => setTimeout(r, this.retryMs));
+        this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX);
       }
     }
   }

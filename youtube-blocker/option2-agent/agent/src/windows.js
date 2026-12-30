@@ -64,9 +64,21 @@ async function isRunning(image) {
 }
 
 // Someone is logged on and the screen is not locked.
-async function isActive() {
+async function isUnlocked() {
   if (!(await isRunning('explorer.exe'))) return false;
   return !(await isRunning('LogonUI.exe'));
 }
 
-module.exports = { popup, lock, unlock, shutdown, cancelShutdown, isActive, disconnectedSessionId };
+// "powercfg /requests" lists who keeps the display on; a browser does so while a video is playing.
+function videoInRequests(output, browsers) {
+  const display = /^DISPLAY:([\s\S]*?)^SYSTEM:/m.exec(String(output).replace(/\r/g, ''));
+  if (!display) return false;
+  const text = display[1].toLowerCase();
+  return browsers.some((exe) => text.includes(`\\${exe.toLowerCase()}`));
+}
+
+async function isVideoPlaying(browsers) {
+  return videoInRequests(await run('powercfg', ['/requests']).catch(() => ''), browsers);
+}
+
+module.exports = { popup, lock, unlock, shutdown, cancelShutdown, isUnlocked, isVideoPlaying, videoInRequests, disconnectedSessionId };
