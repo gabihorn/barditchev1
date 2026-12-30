@@ -65,7 +65,7 @@ const PAGE = `<!doctype html>
   })();
 </script></body></html>`;
 
-function startAskServer({ port, features, store, log, activity = null }) {
+function startAskServer({ port, features, store, log, activity = null, desktop = null }) {
   const status = () => {
     const s = features.requestStatus();
     const untilText = s.until
@@ -82,7 +82,7 @@ function startAskServer({ port, features, store, log, activity = null }) {
     }
     const url = new URL(req.url, `http://${req.headers.host}`);
     const json = (obj) => {
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(obj));
     };
     if (req.method === 'GET' && url.pathname === '/') {
@@ -97,6 +97,12 @@ function startAskServer({ port, features, store, log, activity = null }) {
     } else if (req.method === 'POST' && url.pathname === '/api/activity' && req.headers['x-ytg'] === '1') {
       const ok = activity && url.searchParams.has('idle') && activity.report(url.searchParams.get('idle'));
       res.writeHead(ok ? 204 : 400).end();
+    } else if (req.method === 'GET' && url.pathname === '/api/desktop' && desktop) {
+      json(desktop.state());
+    } else if (req.method === 'POST' && url.pathname === '/api/more' && req.headers['x-ytg'] === '1') {
+      json({ timer: features.pc.askMore() });
+    } else if (req.method === 'POST' && url.pathname === '/api/shown' && desktop && req.headers['x-ytg'] === '1') {
+      res.writeHead(desktop.complete(url.searchParams.get('id')) ? 204 : 404).end();
     } else {
       res.writeHead(404).end();
     }
@@ -129,6 +135,7 @@ function installShortcut(port, log) {
 
 const TASK = 'YouTubeGuard-Watcher';
 const WATCHER = path.join(PUBLIC_DIR, 'watch.ps1');
+const DESKTOP = path.join(PUBLIC_DIR, 'desktop.ps1');
 
 // Runs in the user's session (the service cannot see browser windows). When the active tab of a
 // browser is a blocked YouTube page, it opens the ask page. It also reports how long the mouse and
@@ -148,6 +155,10 @@ function watcherScript(port) {
     '    if (!GetLastInputInfo(ref i)) throw new System.ComponentModel.Win32Exception();',
     '    return unchecked((uint)System.Environment.TickCount - i.time) / 1000;',
     "  }'",
+    "Add-Type -Namespace Ytg -Name Session -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint WTSGetActiveConsoleSessionId();'",
+    '$session = (Get-Process -Id $PID).SessionId',
+    '$ui = $null',
+    '$uiAt = [datetime]::MinValue',
     'while ((Get-Item $PSCommandPath).LastWriteTimeUtc -eq $version) {',
     '  Start-Sleep -Milliseconds 1500',
     '  if (((Get-Date) - $idleAt).TotalSeconds -ge 20) {',
@@ -156,6 +167,14 @@ function watcherScript(port) {
     '      $idle = [Ytg.Input]::IdleSeconds()',
     '      $null = Invoke-RestMethod "$url/api/activity?idle=$idle" -Method Post -Headers @{ "X-YTG" = "1" } -TimeoutSec 3',
     '    } catch { }',
+    '  }',
+    // the clock and messages are handled by desktop.ps1, only on the visible session
+    '  if ((-not $ui -or $ui.HasExited) -and ((Get-Date) - $uiAt).TotalSeconds -ge 5 -and [Ytg.Session]::WTSGetActiveConsoleSessionId() -eq $session) {',
+    '    try { $d = Invoke-RestMethod "$url/api/desktop" -TimeoutSec 3 } catch { $d = $null }',
+    '    if ($d.active) {',
+    '      $uiAt = Get-Date',
+    `      $ui = Start-Process conhost.exe -PassThru -ArgumentList '--headless powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "${DESKTOP}" -Port ${port}'`,
+    '    }',
     '  }',
     '  if (((Get-Date) - $lastAt).TotalSeconds -lt 30) { continue }',
     '  $hit = Get-Process chrome, msedge, brave, opera, firefox | Where-Object {',
@@ -209,6 +228,10 @@ async function retry(fn, { tries = 10, delayMs = 30_000 } = {}) {
 async function installWatcher(port, dataDir, log) {
   try {
     fs.mkdirSync(PUBLIC_DIR, { recursive: true });
+    const ui = fs.readFileSync(path.join(__dirname, '..', 'assets', 'desktop.ps1'));
+    let currentUi = null;
+    try { currentUi = fs.readFileSync(DESKTOP); } catch { /* missing */ }
+    if (!currentUi || !currentUi.equals(ui)) fs.writeFileSync(DESKTOP, ui);
     const script = watcherScript(port);
     let current = '';
     try { current = fs.readFileSync(WATCHER, 'utf8'); } catch { /* missing */ }

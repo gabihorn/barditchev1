@@ -205,6 +205,7 @@ async function startStandalone() {
   const { Features } = require('./features');
   const { startAskServer, installShortcut, installWatcher } = require('./ask');
   const { Activity } = require('./activity');
+  const { Desktop } = require('./desktop');
   const win = require('./windows');
   const dataDir = path.join(ROOT, 'data');
   const store = new Store(path.join(dataDir, 'state.json'));
@@ -215,6 +216,8 @@ async function startStandalone() {
     restartWatcher: () => installWatcher(cfg.askPort, dataDir, log),
     log,
   });
+
+  const desktop = new Desktop({ isUnlocked: () => win.isUnlocked(), getTimer: () => features.pc.status() });
 
   features = new Features({
     file: path.join(dataDir, 'features.json'),
@@ -232,6 +235,8 @@ async function startStandalone() {
       },
       cancelShutdown: () => win.cancelShutdown(),
       isActive: () => activity.isActive(),
+      isUnlocked: () => win.isUnlocked(),
+      say: (text, kind) => desktop.show(text, kind),
       notify: (text, keyboard) => bot && bot.broadcast(text, null, keyboard),
     },
   });
@@ -241,6 +246,7 @@ async function startStandalone() {
   setInterval(() => {
     store.refresh();
     features.checkYoutubeWarning();
+    features.pc.check().catch((e) => log.warn(`computer clock: ${e.message}`));
   }, 10_000);
   setInterval(() => features.tick().catch((e) => log.warn(`tick: ${e.message}`)), 60_000);
 
@@ -251,7 +257,7 @@ async function startStandalone() {
   resolveSafe();
   setInterval(resolveSafe, 6 * 60 * 60_000);
 
-  startAskServer({ port: cfg.askPort, features, store, log, activity });
+  startAskServer({ port: cfg.askPort, features, store, log, activity, desktop });
   installShortcut(cfg.askPort, log);
   installWatcher(cfg.askPort, dataDir, log);
 

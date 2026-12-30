@@ -31,6 +31,11 @@ function disconnectedSessionId(lines) {
   return null;
 }
 
+// After lock() the console shows the lock screen of a new session, without a user name.
+function consoleHasUser(lines) {
+  return lines.some((l) => /\bconsole\s+\S.*?\s+\d+\s+Active\b/i.test(l));
+}
+
 // Disconnecting the console session drops it to the lock screen (apps keep running).
 async function lock() {
   const id = await consoleSessionId();
@@ -42,7 +47,9 @@ async function lock() {
 // user's password. A screen locked by the user (Win+L) still needs the password.
 // Returns 'unlocked' | 'not-locked' | 'password'.
 async function unlock() {
-  const id = disconnectedSessionId(await querySessions());
+  const lines = await querySessions();
+  // Never switch users: another account may be disconnected in the background.
+  const id = consoleHasUser(lines) ? null : disconnectedSessionId(lines);
   if (id) {
     await run('tscon', [id, '/dest:console']);
     return 'unlocked';
@@ -81,4 +88,4 @@ async function isVideoPlaying(browsers) {
   return videoInRequests(await run('powercfg', ['/requests']).catch(() => ''), browsers);
 }
 
-module.exports = { popup, lock, unlock, shutdown, cancelShutdown, isUnlocked, isVideoPlaying, videoInRequests, disconnectedSessionId };
+module.exports = { popup, lock, unlock, shutdown, cancelShutdown, isUnlocked, isVideoPlaying, videoInRequests, disconnectedSessionId, consoleHasUser };

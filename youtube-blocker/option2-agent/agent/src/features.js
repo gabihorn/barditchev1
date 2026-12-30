@@ -5,12 +5,14 @@
 //   - "ask dad" requests from the PC   - warning before YouTube closes
 //   - daily screen-time limit          - lock / shutdown from the bot
 //   - usage statistics and a weekly report
+//   - messages on the screen; opening the computer for a limited time (pctime.js)
 // Kept apart from store.js, which is shared with the control server.
 
 const fs = require('fs');
 const path = require('path');
 const dns = require('dns').promises;
 const { localParts } = require('./schedule');
+const { PcTime } = require('./pctime');
 
 const MIN = 60_000;
 const DENY_COOLDOWN = 5 * MIN; // after "לא עכשיו" the child may ask again only after this
@@ -38,6 +40,9 @@ const DEFAULT_DATA = {
   days: {},                             // 'YYYY-MM-DD' -> { screen, youtube, requests, approved }
   lastReport: null,
   realUsage: false,                     // screen minutes are counted from real use only
+  pc: null,                             // running computer clock: { until, minutes, warned }
+  more: null,                           // request for more time: { id, status: pending | offer | approved | denied, at }
+  bonusBank: 0,                         // bonus minutes saved for the next opening
   request: null,                        // { at, status: pending | approved | denied | expired }
 };
 
@@ -55,13 +60,14 @@ function hm(minutes) {
 
 class Features {
   // actions: { applyHosts(), setSafeSearchPolicies(on), popup(text), lock(), unlock(), shutdown(), cancelShutdown(),
-  //            isActive(), notify(text, keyboard) } - all may be async
+  //            isActive(), isUnlocked(), say(text, kind), notify(text, keyboard) } - all may be async
   constructor({ file, store, log, actions }) {
     this.file = file;
     this.store = store;
     this.log = log;
     this.actions = actions;
     this.data = structuredClone(DEFAULT_DATA);
+    this.pc = new PcTime(this);
     this.ov = null; // override currently being watched for the 5-minute warning
     try {
       this.data = { ...this.data, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
@@ -310,27 +316,19 @@ class Features {
     }
 
     if (/^(?:נעל מחשב|נעל|lock)$/i.test(text)) {
-      this.fire(this.actions.lock(), 'נעילת המחשב');
+      this.pc.clear();
+      this.fire(this.pc.serial(() => this.actions.lock()), 'נעילת המחשב');
       return '🔒 המחשב ננעל.';
     }
-    if (/^(?:פתח מחשב|שחרר מחשב|unlock)$/i.test(text)) {
-      Promise.resolve(this.actions.unlock()).then((result) => {
-        if (result === 'unlocked') {
-          const limit = this.screenLimit(now);
-          const over = limit !== null && this.day(now).screen >= limit;
-          this.actions.notify(over
-            ? '🔓 המחשב נפתח, אבל זמן המסך להיום נגמר והוא יינעל שוב בעוד דקה.\nלעוד זמן: הוסף זמן 30'
-            : '🔓 המחשב נפתח.');
-        } else if (result === 'password') {
-          this.actions.notify('🔒 המחשב ננעל ידנית (לא דרך הבוט), אז צריך להקליד את הסיסמה במחשב.');
-        } else {
-          this.actions.notify('המחשב לא נעול.');
-        }
-      }).catch((err) => {
-        this.log.warn(`unlock: ${err.message}`);
-        this.actions.notify(`⚠️ פתיחת המחשב נכשלה: ${err.message}`);
-      });
-      return '⏳ פותח את המחשב...';
+    const pcReply = this.pc.handle(text, now);
+    if (pcReply) return pcReply;
+    if ((m = /^(?:תגיד|תגידי|say)(?:\s*:\s*|\s+)([\s\S]+)$/i.exec(text))) {
+      const said = m[1].trim();
+      if (said.length > 200) return '❌ ההודעה ארוכה מדי (עד 200 תווים).';
+      Promise.resolve(this.actions.say(said, 'say'))
+        .then(() => this.actions.notify(`💬 הוצג במחשב: ${said}`))
+        .catch((err) => this.actions.notify(`⚠️ ההודעה לא הוצגה: ${err.message}.`));
+      return '⏳ שולח למסך...';
     }
     if (/^(?:כבה מחשב|כבה|shutdown)$/i.test(text)) {
       this.fire(this.actions.shutdown(), 'כיבוי המחשב');

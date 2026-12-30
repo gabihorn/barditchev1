@@ -20,6 +20,7 @@ const KEYBOARD = {
     [{ text: '🟢 פתח שעה', callback_data: 'פתח 60' }, { text: '🔄 אוטומטי', callback_data: 'אוטומטי' }],
     [{ text: 'ℹ️ מצב', callback_data: 'מצב' }, { text: '📊 דוח', callback_data: 'דוח' }, { text: '🖥️ זמן מסך', callback_data: 'זמן מסך' }],
     [{ text: '🔒 נעל מחשב', callback_data: 'נעל מחשב' }, { text: '🔓 פתח מחשב', callback_data: 'פתח מחשב' }],
+    [{ text: '⏱️ מחשב חצי שעה', callback_data: 'פתח מחשב 30' }, { text: '⏱️ מחשב שעה', callback_data: 'פתח מחשב 60' }],
   ],
 };
 
@@ -37,7 +38,11 @@ const HELP = [
   'חיפוש בטוח פעיל / כבוי',
   'זמן מסך 90 – הגבלת המחשב ל-90 דק׳ ביום (זמן מסך כבוי = ללא הגבלה)',
   'הוסף זמן 30 – עוד 30 דק׳ מחשב להיום',
-  'נעל מחשב / פתח מחשב / כבה מחשב / בטל כיבוי',
+  'פתח מחשב 60 – פתיחת המחשב לשעה, ואז נעילה (בלי מספר = בלי הגבלה)',
+  'עוד 10 – עוד 10 דק׳ מחשב',
+  'בונוס 15 סידרת את החדר – זמן בונוס עם הודעה חגיגית',
+  'תגיד: בוא לאכול – הודעה על המסך, גם בקול',
+  'נעל מחשב / כבה מחשב / בטל כיבוי',
   'דוח – שימוש ב-7 הימים האחרונים',
 ].join('\n');
 
@@ -110,7 +115,7 @@ function handleCommand(rawText, store, extra = {}, features = null) {
     store.setMode('schedule');
     return `🔄 חזרה ללוח הזמנים\n${statusText(store.snapshot(), store.data.schedule, extra)}`;
   }
-  if (/^(מצב|סטטוס|status)$/i.test(text)) return statusText(store.snapshot(), store.data.schedule, extra);
+  if (/^(מצב|סטטוס|status)$/i.test(text)) return statusText(store.snapshot(), store.data.schedule, extra) + (features ? features.pc.line() : '');
   if (/^(לוח|לוח זמנים|schedule)$/i.test(text)) {
     return `${scheduleText(store.data.schedule)}\n\nלעדכון שלח:\n/setschedule ${JSON.stringify(store.data.schedule)}`;
   }
